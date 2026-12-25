@@ -8,6 +8,9 @@
 <meta name="theme-color" content="#FBF4E8">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="خمّن المثل">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="icon" href="icon-192.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800;900&family=Noto+Color+Emoji&display=swap" rel="stylesheet">
@@ -207,6 +210,12 @@ details.rowwrap .mean{padding:0 14px 14px;font-size:13px;line-height:1.8;color:#
 @keyframes fade{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 
+/* continuous play */
+.chainwrap{padding:0 0 16px}
+.chainwrap .btn{width:100%}
+.nextline{font-size:12.5px;color:var(--muted);text-align:center;margin:2px 0 6px;display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap}
+.nextline .nexte{font-size:20px;line-height:1}
+
 </style>
 </head>
 <body>
@@ -272,7 +281,7 @@ function wordCount(s) { return s.trim().split(/\s+/).length; }
 
 function load() {
   try { var s = JSON.parse(localStorage.getItem(LS)); if (s && s.v === 1) return s; } catch (e) {}
-  return { v: 1, streak: 0, best: 0, lastDay: null, days: {}, practice: [] };
+  return { v: 1, streak: 0, best: 0, lastDay: null, days: {}, practice: [], chainIdx: null, chainRun: 0 };
 }
 var st = load();
 function save() { try { localStorage.setItem(LS, JSON.stringify(st)); } catch (e) {} }
@@ -289,12 +298,12 @@ var cur = null;          // live play state
 var lastResult = null;   // for result/share screens
 var timerId = null;
 
-function startPlay(pid, m) {
+function startPlay(pid, m, idx) {
   mode = m || 'daily';
   var pr = byId(pid);
   var others = shuffled(P.filter(function (x) { return x.id !== pid; }).map(function (x) { return x.id; }), pid * 7919 + 13);
   var opts = shuffled([pid].concat(others.slice(0, 3)), pid * 31 + 7);
-  cur = { pid: pid, pr: pr, opts: opts, wrong: [], hidden: [], hints: 2, start: Date.now(), over: false };
+  cur = { pid: pid, pr: pr, idx: idx || null, opts: opts, wrong: [], hidden: [], hints: 2, start: Date.now(), over: false };
   go('#/play');
 }
 function elapsed() { return cur ? Math.floor((Date.now() - cur.start) / 1000) : 0; }
@@ -352,14 +361,15 @@ function viewHome() {
     '<div class="stats">' +
       '<div class="card stat"><div class="k">دفتر الأمثال</div><div class="v">' + ar(solvedN) + ' <small>من ' + ar(P.length) + '</small></div></div>' +
       '<div class="card stat"><div class="k">أفضل سلسلة</div><div class="v">' + ar(st.best || 0) + ' <small>يوم</small></div></div>' +
-    '</div>';
+    '</div>' +
+    '<div class="chainwrap"><button class="btn btn-ghost" data-chain="1">🔁 تحدي متواصل — مثل ورا مثل</button></div>';
 }
 
 /* ---------------- play ---------------- */
 function viewPlay() {
   if (!cur) { setTimeout(function () { go('#/'); }, 0); return ''; }
   var pr = cur.pr, n = mode === 'daily' ? dayNumber(gameDay()) : null;
-  var title = mode === 'daily' ? 'مثل رقم ' + ar(n) : 'تدرّب';
+  var title = mode === 'daily' ? 'مثل رقم ' + ar(n) : (cur.idx ? 'مثل رقم ' + ar(cur.idx) : 'تدرّب');
   var tries = cur.wrong.length + 1;
   var opts = cur.opts.map(function (id, i) {
     var o = byId(id);
@@ -394,7 +404,10 @@ function viewResult() {
   if (!lastResult) { setTimeout(function () { go('#/'); }, 0); return ''; }
   var r = lastResult, pr = byId(r.pid), won = r.solved;
   var streakLine = mode === 'practice' ? '<span class="chip">تدريب</span>'
-    : '<span class="chip fire">🔥 ' + ar(st.streak) + ' يوم متواصل</span>';
+    : (mode === 'chain'
+        ? (won ? '<span class="chip fire">🔥 ' + ar(st.chainRun || 0) + ' مثل ورا بعض</span>' : '<span class="chip">التحدي وقف — كمّل من هنا</span>')
+        : '<span class="chip fire">🔥 ' + ar(st.streak) + ' يوم متواصل</span>');
+  var nextIdx = r.nextIdx || null, nextPr = nextIdx ? puzzleFor(nextIdx) : null;
   var timeLine = won ? 'حلّيتها في ' + ar(r.secs) + ' ثانية' + (r.hints ? ' بـ' + ar(r.hints) + ' تلميح' : ' من غير ولا تلميح') : 'المثل كان:';
   return '<div class="result">' +
     '<div class="badge' + (won ? '' : ' miss') + '">' + (won ? '✓' : '✕') + '</div>' +
@@ -407,7 +420,11 @@ function viewResult() {
     '</div>' +
     (mode === 'daily' ? weekStrip() : '') +
     '<div class="stack">' +
-      '<a href="#/share" style="text-decoration:none"><span class="btn btn-primary">شارك النتيجة</span></a>' +
+      (nextPr
+        ? '<div class="nextline">بعده: <span class="nexte">' + nextPr.e + '</span> مثل رقم ' + ar(nextIdx) + '</div>' +
+          '<button class="btn btn-primary" data-next="1">المثل اللي بعده ←</button>'
+        : '') +
+      '<a href="#/share" style="text-decoration:none"><span class="btn btn-ghost">شارك النتيجة</span></a>' +
       '<a href="#/" style="text-decoration:none"><span class="btn btn-ghost">' + (mode === 'practice' ? 'رجوع للدفتر' : 'مثل بكرة ٩ مساءً') + '</span></a>' +
       '<div class="countdown">' + (mode === 'practice' ? '' : timeLine + ' • مثل جديد ' + countdownText()) + '</div>' +
     '</div>' +
@@ -419,7 +436,7 @@ function shareText() {
   if (!lastResult) return '';
   var r = lastResult, pr = byId(r.pid), n = dayNumber(gameDay());
   var url = location.origin + location.pathname;
-  if (mode === 'practice') {
+  if (mode !== 'daily') {
     return 'خمّن المثل المصري 🧩\n' + pr.e + ' = ' + pr.p + '\n' + url;
   }
   var lines = ['خمّن المثل المصري — مثل رقم ' + ar(n), pr.e + ' = ' + pr.p];
@@ -433,7 +450,7 @@ function viewShare() {
   var r = lastResult, pr = byId(r.pid), n = dayNumber(gameDay());
   var card =
     '<div class="share-card">' +
-      '<div class="brandline">خمّن المثل المصري • مثل رقم ' + ar(n) + '</div>' +
+      '<div class="brandline">خمّن المثل المصري • ' + (mode === 'daily' ? 'مثل رقم ' + ar(n) : 'تحدي متواصل') + '</div>' +
       emojiRow(pr.e) +
       '<div class="p">' + pr.p + '</div>' +
       '<div class="rule"></div>' +
@@ -510,9 +527,14 @@ function toast(msg) {
 }
 function recordResult(solved) {
   var secs = elapsed(), hints = 2 - cur.hints;
-  lastResult = { pid: cur.pid, solved: solved, secs: secs, hints: hints };
-  if (mode === 'practice') {
+  var nextIdx = (mode === 'daily') ? dayNumber(gameDay()) + 1 : (cur.idx ? cur.idx + 1 : null);
+  lastResult = { pid: cur.pid, solved: solved, secs: secs, hints: hints, nextIdx: nextIdx };
+  if (mode === 'practice' || mode === 'chain') {
     if (solved && st.practice.indexOf(cur.pid) < 0) st.practice.push(cur.pid);
+    if (mode === 'chain') {
+      st.chainRun = solved ? (st.chainRun || 0) + 1 : 0;
+      st.chainIdx = solved ? nextIdx : (cur.idx || null);
+    }
   } else {
     var k = todayKey();
     st.days[k] = { pid: cur.pid, solved: solved, secs: secs, hints: hints };
@@ -609,8 +631,18 @@ function render() {
   }
 }
 document.addEventListener('click', function (ev) {
-  var t = ev.target.closest ? ev.target.closest('[data-go],[data-opt],[data-skip],[data-hint],[data-share],[data-practice],[data-start]') : null;
+  var t = ev.target.closest ? ev.target.closest('[data-go],[data-opt],[data-skip],[data-hint],[data-share],[data-practice],[data-start],[data-next],[data-chain]') : null;
   if (!t) return;
+  if (t.hasAttribute('data-next')) {
+    var nx = (lastResult && lastResult.nextIdx) ? lastResult.nextIdx : dayNumber(gameDay()) + 1;
+    startPlay(puzzleFor(nx).id, 'chain', nx);
+    return;
+  }
+  if (t.hasAttribute('data-chain')) {
+    var cx = st.chainIdx || (dayNumber(gameDay()) + 1);
+    startPlay(puzzleFor(cx).id, 'chain', cx);
+    return;
+  }
   if (t.hasAttribute('data-go')) { ev.preventDefault(); go(t.getAttribute('data-go')); return; }
   if (t.hasAttribute('data-opt')) { answer(Number(t.getAttribute('data-opt'))); return; }
   if (t.hasAttribute('data-skip')) { recordResult(false); return; }
